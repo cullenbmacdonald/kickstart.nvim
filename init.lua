@@ -1168,11 +1168,14 @@ require('lazy').setup({
   },
   { -- Highlight, edit, and navigate code
     'nvim-treesitter/nvim-treesitter',
+    branch = 'main',
+    lazy = false,
     build = ':TSUpdate',
-    main = 'nvim-treesitter.configs', -- Sets main module to use for opts
     -- [[ Configure Treesitter ]] See `:help nvim-treesitter`
-    opts = {
-      ensure_installed = {
+    -- Building parsers needs the `tree-sitter` CLI (brew install tree-sitter-cli)
+    config = function()
+      local ts = require 'nvim-treesitter'
+      ts.install {
         'go',
         'gomod',
         'gowork',
@@ -1195,18 +1198,38 @@ require('lazy').setup({
         'query',
         'vim',
         'vimdoc',
-      },
-      -- Autoinstall languages that are not installed
-      auto_install = true,
-      highlight = {
-        enable = true,
-        -- Some languages depend on vim's regex highlighting system (such as Ruby) for indent rules.
-        --  If you are experiencing weird indenting issues, add the language to
-        --  the list of additional_vim_regex_highlighting and disabled languages for indent.
-        additional_vim_regex_highlighting = { 'ruby' },
-      },
-      indent = { enable = true, disable = { 'ruby', 'vue', 'html' } },
-    },
+      }
+      local no_indent = { ruby = true, vue = true, html = true }
+
+      local function start(buf, lang)
+        if not vim.api.nvim_buf_is_loaded(buf) or not pcall(vim.treesitter.start, buf, lang) then
+          return
+        end
+        if not no_indent[lang] and vim.treesitter.query.get(lang, 'indents') then
+          vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+        end
+      end
+
+      vim.api.nvim_create_autocmd('FileType', {
+        group = vim.api.nvim_create_augroup('custom-treesitter', { clear = true }),
+        callback = function(args)
+          local lang = vim.treesitter.language.get_lang(args.match)
+          if not lang then
+            return
+          end
+          if vim.treesitter.language.add(lang) then
+            start(args.buf, lang)
+          elseif vim.tbl_contains(ts.get_available(), lang) then
+            -- Install missing parsers the first time a filetype is opened
+            ts.install(lang):await(vim.schedule_wrap(function()
+              if vim.treesitter.language.add(lang) then
+                start(args.buf, lang)
+              end
+            end))
+          end
+        end,
+      })
+    end,
     -- There are additional nvim-treesitter modules that you can use to interact
     -- with nvim-treesitter. You should go explore a few and see what interests you:
     --
